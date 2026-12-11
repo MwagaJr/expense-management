@@ -1,0 +1,77 @@
+<div class="page">
+  <div class="page-head">
+    <h1>{{ isNew() ? 'New expense' : 'Expense' }}</h1>
+    @if (expense(); as e) {
+      <div class="actions">
+        <app-status [status]="e.status" />
+        @if (e.report; as r) { <a [routerLink]="['/reports', r.id]">{{ r.number }}</a> }
+      </div>
+    }
+  </div>
+
+  <div class="columns">
+    <section class="panel receipt">
+      @if (current(); as r) {
+        <div class="preview">
+          @if (previewUrl(r); as url) { <img [src]="url" [alt]="'Receipt ' + r.name" /> } @else { <p class="empty">{{ r.name }}</p> }
+        </div>
+        @if (r.status === 'pending' || r.status === 'processing') { <mat-progress-bar mode="indeterminate" /> }
+        <div class="info">
+          @switch (r.status) {
+            @case ('failed') { <div class="notice warn">{{ r.error }}</div> }
+            @case ('completed') {
+              @if (!locked()) {
+                <p class="small muted">Read by {{ r.extraction_source === 'openai' ? 'Tesseract and OpenAI' : 'Tesseract, without AI' }}. Check every field before saving.</p>
+                @for (w of r.extraction?.warnings; track w) { <div class="notice warn small">{{ w }}</div> }
+              }
+              @if (r.extraction?.items?.length) {
+                <table class="items small"><tbody>@for (i of r.extraction!.items; track $index) { <tr><td>{{ i.quantity && i.quantity !== 1 ? i.quantity + ' × ' : '' }}{{ i.description }}</td><td class="num">{{ i.amount }}</td></tr> }</tbody></table>
+              }
+            }
+            @default { <p class="small muted" role="status">Reading the receipt…</p> }
+          }
+          <div class="actions">
+            <a matButton [href]="fileUrl(r)"><app-icon name="download" [size]="18" />Original</a>
+            @if (!locked()) {
+              @if (r.status === 'failed') { <button matButton (click)="retry(r)">Read again</button> }
+              <button matButton (click)="removeReceipt(r)"><app-icon name="delete" [size]="18" />Remove</button>
+            }
+          </div>
+        </div>
+        @if (receipts().length > 1) {
+          <div class="info actions">@for (x of receipts(); track x.id; let i = $index) { <button [matButton]="i === selected() ? 'tonal' : 'text'" (click)="selected.set(i)">Receipt {{ i + 1 }}</button> }</div>
+        }
+      }
+      @if (!locked() && receipts().length < 5) {
+        <label class="drop" [class.small]="current()" [class.over]="dragging()" (dragover)="$event.preventDefault(); dragging.set(true)" (dragleave)="dragging.set(false)" (drop)="drop($event)">
+          <input type="file" accept="image/jpeg,image/png,application/pdf" [disabled]="uploading()" (change)="pick($event)" />
+          <app-icon name="upload" [size]="current() ? 20 : 30" />
+          <span>{{ uploading() ? 'Uploading…' : current() ? 'Add another receipt' : 'Drop a receipt here or choose a file' }}</span>
+          @if (!current()) { <span class="muted small">JPG, PNG or PDF, up to 10 MB. The details are read for you.</span> }
+        </label>
+      } @else if (!current()) { <p class="empty">No receipt attached.</p> }
+    </section>
+
+    <form #f="ngForm" class="panel fields" (ngSubmit)="save()">
+      @if (error()) { <div class="notice bad wide" role="alert"><app-icon name="error" [size]="18" />{{ error() }}</div> }
+      @if (locked()) { <div class="notice warn wide">This expense is on a submitted report, so it can no longer be changed.</div> }
+      <mat-form-field appearance="outline" class="wide"><mat-label>Merchant</mat-label><input matInput name="merchant" required maxlength="255" [disabled]="locked()" [ngModel]="form().merchant" (ngModelChange)="touched.add('merchant'); set('merchant', $event)" />@if (filled().has('merchant')) { <mat-hint>From the receipt</mat-hint> }</mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Category</mat-label><mat-select name="category" required [disabled]="locked()" [ngModel]="form().category_id" (ngModelChange)="set('category_id', $event)">@for (c of auth.meta().categories; track c.id) { <mat-option [value]="c.id">{{ c.name }}</mat-option> }</mat-select></mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Transaction date</mat-label><input matInput type="date" name="date" required [disabled]="locked()" [ngModel]="form().expense_date" (ngModelChange)="touched.add('expense_date'); set('expense_date', $event)" />@if (filled().has('expense_date')) { <mat-hint>From the receipt</mat-hint> }</mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Amount, including tax</mat-label><input matInput name="amount" inputmode="decimal" required pattern="[\d,]+(\.\d{1,2})?" [disabled]="locked()" [ngModel]="form().amount" (ngModelChange)="set('amount', $event)" />@if (filled().has('amount')) { <mat-hint>From the receipt</mat-hint> }<mat-error>Enter an amount such as 24.50</mat-error></mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Currency</mat-label><mat-select name="currency" required [disabled]="locked()" [ngModel]="form().currency" (ngModelChange)="touched.add('currency'); set('currency', $event)">@for (c of auth.meta().currencies; track c.code) { <mat-option [value]="c.code">{{ c.code }} · {{ c.name }}</mat-option> }</mat-select>@if (filled().has('currency')) { <mat-hint>From the receipt</mat-hint> }</mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Tax (optional)</mat-label><input matInput name="tax" inputmode="decimal" pattern="[\d]+(\.\d{1,2})?" [disabled]="locked()" [ngModel]="form().tax_amount" (ngModelChange)="set('tax_amount', $event)" />@if (filled().has('tax_amount')) { <mat-hint>From the receipt</mat-hint> }</mat-form-field>
+      <mat-form-field appearance="outline"><mat-label>Receipt number (optional)</mat-label><input matInput name="number" maxlength="100" [disabled]="locked()" [ngModel]="form().receipt_number" (ngModelChange)="set('receipt_number', $event)" />@if (filled().has('receipt_number')) { <mat-hint>From the receipt</mat-hint> }</mat-form-field>
+      <mat-form-field appearance="outline" class="wide"><mat-label>Description (optional)</mat-label><textarea matInput name="description" rows="3" maxlength="1000" [disabled]="locked()" [ngModel]="form().description" (ngModelChange)="set('description', $event)"></textarea></mat-form-field>
+      @if (needsReceipt()) { <div class="notice warn wide">Company policy asks for a receipt for this amount.</div> }
+      @if (expense(); as e) { @if (e.currency !== auth.meta().base_currency) { <p class="muted small wide">Worth {{ e.base_amount | money }} at a rate of {{ e.exchange_rate }}.</p> } }
+      @if (!locked()) {
+        <div class="actions wide">
+          <button matButton="filled" type="submit" [disabled]="saving() || uploading() || reading() || f.invalid">{{ reading() ? 'Reading receipt…' : 'Save expense' }}</button>
+          @if (isNew()) { <button matButton="outlined" type="button" [disabled]="saving() || uploading() || reading() || f.invalid" (click)="save(true)">Save and add another</button> }
+          @else { <button matButton type="button" (click)="remove()"><app-icon name="delete" [size]="18" />Delete</button> }
+        </div>
+      }
+    </form>
+  </div>
+</div>

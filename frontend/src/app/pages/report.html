@@ -1,0 +1,110 @@
+<div class="page">
+  @if (error()) { <div class="notice bad" role="alert">{{ error() }}</div> }
+  @if (view(); as v) {
+    @let r = v.data;
+    @let can = v.detail.can;
+    <div class="page-head">
+      <div>
+        <div class="title"><h1>{{ r.title }}</h1><app-status [status]="r.status" /></div>
+        <p class="muted">{{ r.number }} · {{ r.employee.name }}, {{ r.employee.department }} · {{ r.period_start | day }} – {{ r.period_end | day }}</p>
+      </div>
+      <div class="actions">
+        @if (can.delete) { <button matButton [disabled]="busy()" (click)="remove()"><app-icon name="delete" [size]="18" />Delete</button> }
+        @if (can.edit) { <a matButton="outlined" [routerLink]="['/reports', r.id, 'edit']"><app-icon name="edit" [size]="18" />Edit</a> }
+        @if (can.recall) { <button matButton="outlined" [disabled]="busy()" (click)="recall()"><app-icon name="undo" [size]="18" />Recall</button> }
+        @if (can.submit) { <button matButton="filled" [disabled]="busy() || !r.items_count" (click)="submit()">{{ r.status === 'correction_requested' ? 'Submit again' : 'Submit for approval' }}</button> }
+        @if (can.decide) {
+          @if (can.start_review) { <button matButton="outlined" [disabled]="busy()" (click)="startReview()">Start review</button> }
+          <button matButton [disabled]="busy()" (click)="reject()">Reject</button>
+          <button matButton="outlined" [disabled]="busy()" (click)="correct()">Request correction</button>
+          <button matButton="filled" [disabled]="busy()" (click)="approve()"><app-icon name="check" [size]="18" />Approve</button>
+        }
+        @if (can.reimburse) { <button matButton="filled" (click)="pay()"><app-icon name="cash" [size]="18" />Record payment</button> }
+      </div>
+    </div>
+
+    <div class="stack">
+      <ol class="panel steps" aria-label="Progress">
+        @for (s of steps(); track s.label) { <li [class]="s.state" [attr.aria-current]="s.state === 'now' ? 'step' : null">{{ s.label }}</li> }
+      </ol>
+
+      @if (r.description) { <p>{{ r.description }}</p> }
+      @if (r.flags.length) {
+        <div class="notice warn"><app-icon name="warning" [size]="18" /><div><strong>Policy warnings</strong><ul>@for (f of r.flags; track $index) { <li>{{ f.message }}</li> }</ul></div></div>
+      }
+
+      <div class="columns" [class.with-receipt]="receipt()">
+        <section class="panel">
+          <div class="table-wrap"><table class="grid">
+            <thead><tr><th class="wide-only">Date</th><th>Expense</th><th>Receipt</th><th class="right wide-only">Amount</th><th class="right">{{ auth.meta().base_currency }}</th>@if (can.adjust) { <th></th> }</tr></thead>
+            <tbody>
+              @for (e of v.detail.expenses; track e.id) {
+                <tr>
+                  <td class="nowrap wide-only">{{ e.expense_date | day }}</td>
+                  <td>@if (e.editable) { <a [routerLink]="['/expenses', e.id]">{{ e.merchant }}</a> } @else { {{ e.merchant }} }
+                    @if (flagsFor(e).length) { <app-icon class="flag" name="warning" [size]="15" /> }
+                    <span class="muted small"><span class="phone-only">{{ e.expense_date | day }} · </span>{{ e.category.name }}@if (e.description) { · {{ e.description }} }</span></td>
+                  <td>@if (e.receipts.length) { <button matButton (click)="openReceipts(e)" [attr.aria-label]="'Show receipt for ' + e.merchant"><app-icon name="receipt" [size]="18" />View</button> } @else { <span class="muted">None</span> }</td>
+                  <td class="right num nowrap wide-only">{{ e.amount | money: e.currency }}@if (e.currency !== auth.meta().base_currency) { <span class="muted small">at {{ +e.exchange_rate }}</span> }</td>
+                  <td class="right num nowrap">{{ e.approved_amount | money }}@if (+(e.approved_amount ?? 0) !== +e.base_amount) { <span class="muted small">was {{ e.base_amount | money }}</span> }</td>
+                  @if (can.adjust) { <td class="right"><button matButton (click)="adjust(e)">Adjust</button></td> }
+                </tr>
+              } @empty { <tr><td colspan="6" class="empty">No expenses on this report yet.</td></tr> }
+            </tbody>
+            <tfoot>
+              <tr><td class="wide-only"></td><td colspan="2">Total</td><td class="wide-only"></td><td class="right num">{{ r.total | money }}</td>@if (can.adjust) { <td></td> }</tr>
+              @if (+r.paid > 0) { <tr><td class="wide-only"></td><td colspan="2">Paid</td><td class="wide-only"></td><td class="right num">{{ r.paid | money }}</td></tr><tr><td class="wide-only"></td><td colspan="2">Outstanding</td><td class="wide-only"></td><td class="right num">{{ r.outstanding | money }}</td></tr> }
+            </tfoot>
+          </table></div>
+        </section>
+        @if (receipt(); as open) {
+          <section class="panel receipt">
+            <div class="panel-head"><h2>{{ open.merchant }}</h2><button matButton (click)="receipt.set(null)">Close</button></div>
+            @for (x of open.list; track x.id) {
+              @if (x.has_preview) { <img [src]="previewUrl(x)" [alt]="'Receipt from ' + open.merchant" /> } @else { <p class="empty">{{ x.status === 'failed' ? 'No preview available.' : 'Still being read.' }}</p> }
+              <a matButton [href]="fileUrl(x)"><app-icon name="download" [size]="18" />Original</a>
+            }
+          </section>
+        }
+      </div>
+
+      @if (v.detail.adjustments.length) {
+        <section class="panel">
+          <div class="panel-head"><h2>Adjustments</h2></div>
+          <div class="table-wrap"><table class="grid"><tbody>
+            @for (a of v.detail.adjustments; track a.id) {
+              <tr><td>{{ a.merchant }}<span class="muted small">{{ a.reason }}</span></td><td class="num nowrap">{{ a.old_amount | money }} → {{ a.new_amount | money }}</td><td>Requested by {{ a.requested_by }}@if (a.decided_by) { <span class="muted small">{{ a.status }} by {{ a.decided_by }}</span> }</td>
+                <td class="right nowrap">@if (a.can_decide) { <button matButton [disabled]="busy()" (click)="decide(a, false)">Decline</button><button matButton="filled" [disabled]="busy()" (click)="decide(a, true)">Authorize</button> } @else if (a.status === 'pending') { <span class="muted">Waiting for an administrator</span> }</td></tr>
+            }
+          </tbody></table></div>
+        </section>
+      }
+
+      @if (v.detail.reimbursements.length) {
+        <section class="panel">
+          <div class="panel-head"><h2>Payments</h2></div>
+          <div class="table-wrap"><table class="grid"><tbody>
+            @for (p of v.detail.reimbursements; track p.id) { <tr><td class="nowrap">{{ p.paid_on | day }}</td><td>{{ p.payment_reference }}<span class="muted small">{{ methods[p.method] }}@if (p.notes) { · {{ p.notes }} }</span></td><td>Recorded by {{ p.recorded_by }}</td><td class="right num">{{ p.amount | money }}</td></tr> }
+          </tbody></table></div>
+        </section>
+      }
+
+      @if (v.detail.history.length) {
+        <section class="panel">
+          <div class="panel-head"><h2>History</h2></div>
+          <ul class="history">
+            @for (h of v.detail.history; track h.id) {
+              <li><p><strong>{{ h.actor }}</strong> {{ describe(h) }} <span class="muted small">{{ h.created_at | day: true }}</span></p>@if (h.comment) { <p class="quote">{{ h.comment }}</p> }</li>
+            }
+          </ul>
+          @if (can.comment) {
+            <form class="comment" (ngSubmit)="addComment()">
+              <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Add a comment</mat-label><input matInput name="comment" maxlength="2000" autocomplete="off" [(ngModel)]="comment" /></mat-form-field>
+              <button matButton="outlined" type="submit" [disabled]="busy() || !comment().trim()">Send</button>
+            </form>
+          }
+        </section>
+      }
+    </div>
+  }
+</div>

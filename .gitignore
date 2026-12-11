@@ -1,0 +1,8 @@
+.env
+node_modules/
+vendor/
+dist/
+.angular/
+
+frontend/.angular/
+*.log
